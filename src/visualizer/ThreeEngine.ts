@@ -257,7 +257,7 @@ const FRAGMENT_SHADER = /* glsl */ `
 // Particle count
 // ---------------------------------------------------------------------------
 
-const PARTICLE_COUNT = 30000;
+const PARTICLE_COUNT = 8000;
 const BOUNDS = 150.0;
 
 // ---------------------------------------------------------------------------
@@ -319,7 +319,7 @@ export class ThreeEngine {
       alpha: true,
       powerPreference: 'high-performance',
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     renderer.setSize(width, height);
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -345,10 +345,10 @@ export class ThreeEngine {
     composer.addPass(renderPass);
 
     const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(width, height),
-      1.2,  // strength
-      0.4,  // radius
-      0.2   // threshold
+      new THREE.Vector2(Math.floor(width / 2), Math.floor(height / 2)),
+      0.8,  // strength (reduced)
+      0.3,  // radius
+      0.3   // threshold (higher = less bloom)
     );
     composer.addPass(bloomPass);
     this.composer = composer;
@@ -478,10 +478,10 @@ export class ThreeEngine {
       let py = positions[i3 + 1];
       let pz = positions[i3 + 2];
 
-      // --- Noise-based flow field ---
-      const nx = fbm3D(px * noiseScale + noiseTime, py * noiseScale, pz * noiseScale, 3);
-      const ny = fbm3D(px * noiseScale, py * noiseScale + noiseTime, pz * noiseScale, 3);
-      const nz = fbm3D(px * noiseScale, py * noiseScale, pz * noiseScale + noiseTime, 3);
+      // --- Noise-based flow field (single octave for performance) ---
+      const nx = noise3D(px * noiseScale + noiseTime, py * noiseScale, pz * noiseScale);
+      const ny = noise3D(px * noiseScale, py * noiseScale + noiseTime, pz * noiseScale);
+      const nz = noise3D(px * noiseScale, py * noiseScale, pz * noiseScale + noiseTime);
 
       const flowStrength = 0.3 + amplitude * 1.5;
 
