@@ -23,39 +23,27 @@ export default function Home() {
   const activeTimersRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
   const stepIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Initialize audio on first interaction
   const initAudio = useCallback(async () => {
     if (initialized) return;
-
     const engine = AudioEngine.getInstance();
     await engine.init();
     engineRef.current = engine;
 
     const seq = new Sequencer();
     const ctx = engine.getContext();
-    if (ctx) {
-      seq.setContext(ctx);
-    }
+    if (ctx) seq.setContext(ctx);
     seq.setStepCallback((soundId, _step, time) => {
       engine.playSoundAtTime(soundId, time);
       flashButton(soundId);
     });
     sequencerRef.current = seq;
-
     setInitialized(true);
   }, [initialized]);
 
   const flashButton = useCallback((soundId: number) => {
-    setActiveButtons((prev) => {
-      const next = new Set(prev);
-      next.add(soundId);
-      return next;
-    });
-
-    // Clear previous timer for this button
+    setActiveButtons((prev) => new Set(prev).add(soundId));
     const existing = activeTimersRef.current.get(soundId);
     if (existing) clearTimeout(existing);
-
     const timer = setTimeout(() => {
       setActiveButtons((prev) => {
         const next = new Set(prev);
@@ -64,24 +52,16 @@ export default function Home() {
       });
       activeTimersRef.current.delete(soundId);
     }, 150);
-
     activeTimersRef.current.set(soundId, timer);
   }, []);
 
   const handleTrigger = useCallback(
     async (soundId: number) => {
       await initAudio();
-      const engine = engineRef.current;
-      if (!engine) return;
-
-      engine.playSound(soundId);
+      engineRef.current?.playSound(soundId);
       flashButton(soundId);
-
-      // If recording, add to sequencer at current step
       if (recording && sequencerRef.current) {
-        const seq = sequencerRef.current;
-        const step = seq.getCurrentStep();
-        seq.setStep(soundId, step, true);
+        sequencerRef.current.setStep(soundId, sequencerRef.current.getCurrentStep(), true);
       }
     },
     [initAudio, flashButton, recording],
@@ -94,10 +74,7 @@ export default function Home() {
         waveformL: new Float32Array(2048),
         waveformR: new Float32Array(2048),
         frequencyData: new Uint8Array(1024),
-        amplitude: 0,
-        bass: 0,
-        mid: 0,
-        high: 0,
+        amplitude: 0, bass: 0, mid: 0, high: 0,
       };
     }
     return engine.getAudioData();
@@ -107,60 +84,48 @@ export default function Home() {
     await initAudio();
     const seq = sequencerRef.current;
     if (!seq) return;
-
     if (seq.getIsPlaying()) {
       seq.stop();
       setIsPlaying(false);
-      if (stepIntervalRef.current) {
-        clearInterval(stepIntervalRef.current);
-        stepIntervalRef.current = null;
-      }
+      if (stepIntervalRef.current) { clearInterval(stepIntervalRef.current); stepIntervalRef.current = null; }
     } else {
       seq.setBpm(bpm);
       seq.start();
       setIsPlaying(true);
-      // Update step display
-      stepIntervalRef.current = setInterval(() => {
-        setCurrentStep(seq.getCurrentStep());
-      }, 50);
+      stepIntervalRef.current = setInterval(() => setCurrentStep(seq.getCurrentStep()), 50);
     }
   }, [initAudio, bpm]);
 
   const handleBpmChange = useCallback((newBpm: number) => {
     setBpm(newBpm);
-    if (sequencerRef.current) {
-      sequencerRef.current.setBpm(newBpm);
-    }
+    sequencerRef.current?.setBpm(newBpm);
   }, []);
 
-  const clearPattern = useCallback(() => {
-    if (sequencerRef.current) {
-      sequencerRef.current.clearAll();
-    }
-  }, []);
+  const clearPattern = useCallback(() => { sequencerRef.current?.clearAll(); }, []);
 
-  // Cleanup on unmount
   useEffect(() => {
     return () => {
-      if (stepIntervalRef.current) {
-        clearInterval(stepIntervalRef.current);
-      }
+      if (stepIntervalRef.current) clearInterval(stepIntervalRef.current);
       activeTimersRef.current.forEach((timer) => clearTimeout(timer));
     };
   }, []);
 
+  const ctrlStyle: React.CSSProperties = {
+    padding: '3px 10px',
+    border: '1px solid rgba(255,255,255,0.2)',
+    borderRadius: '3px',
+    background: 'rgba(0,0,0,0.4)',
+    color: 'rgba(255,255,255,0.5)',
+    fontSize: '10px',
+    fontFamily: 'var(--font-geist-mono), monospace',
+    cursor: 'pointer',
+    outline: 'none',
+    backdropFilter: 'blur(4px)',
+  };
+
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: '#000',
-        display: 'flex',
-        flexDirection: 'column',
-        overflow: 'hidden',
-      }}
-    >
-      {/* Visualizer layer */}
+    <div style={{ position: 'fixed', inset: 0, background: '#000', overflow: 'hidden' }}>
+      {/* z=0: Visualizer */}
       <div style={{ position: 'absolute', inset: 0, zIndex: 0 }}>
         <VisualizerCanvas
           getAudioData={getAudioData}
@@ -175,186 +140,94 @@ export default function Home() {
         />
       </div>
 
-      {/* UI layer */}
+      {/* z=1: Full-screen touch grid */}
+      <div style={{ position: 'absolute', inset: 0, zIndex: 1 }}>
+        <GridUI onTrigger={handleTrigger} activeButtons={activeButtons} />
+      </div>
+
+      {/* z=2: Top-left controls (small, non-intrusive) */}
       <div
         style={{
-          position: 'relative',
-          zIndex: 1,
+          position: 'absolute',
+          top: 8,
+          left: 8,
+          zIndex: 2,
           display: 'flex',
-          flexDirection: 'column',
-          height: '100%',
-          pointerEvents: 'none',
+          alignItems: 'center',
+          gap: '6px',
+          pointerEvents: 'auto',
         }}
       >
-        {/* Top bar: title + mode selector */}
-        <div
+        <span
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '8px 12px',
-            pointerEvents: 'auto',
-            flexWrap: 'wrap',
-            gap: '4px',
+            fontSize: '12px',
+            fontFamily: 'var(--font-geist-mono), monospace',
+            color: 'rgba(255,255,255,0.4)',
+            letterSpacing: '1px',
+            marginRight: '4px',
           }}
         >
-          <h1
-            style={{
-              fontSize: '14px',
-              fontFamily: 'var(--font-geist-mono), monospace',
-              color: 'rgba(255,255,255,0.6)',
-              margin: 0,
-              letterSpacing: '2px',
-            }}
-          >
-            touch:waves
-          </h1>
-          <ModeSelector currentMode={mode} onModeChange={setMode} />
-        </div>
+          touch:waves
+        </span>
+        <ModeSelector currentMode={mode} onModeChange={setMode} />
+      </div>
 
-        {/* Spacer to push grid to bottom */}
-        <div style={{ flex: 1 }} />
-
-        {/* Sequencer controls */}
-        <div
+      {/* z=2: Bottom-center sequencer controls */}
+      <div
+        style={{
+          position: 'absolute',
+          bottom: 8,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          zIndex: 2,
+          display: 'flex',
+          alignItems: 'center',
+          gap: '6px',
+          pointerEvents: 'auto',
+        }}
+      >
+        <button
+          onClick={toggleSequencer}
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '8px',
-            padding: '4px 12px',
-            pointerEvents: 'auto',
+            ...ctrlStyle,
+            borderColor: isPlaying ? '#FF10F0' : undefined,
+            color: isPlaying ? '#FF10F0' : undefined,
           }}
         >
-          <button
-            onClick={toggleSequencer}
-            style={{
-              padding: '4px 16px',
-              border: `1px solid ${isPlaying ? '#FF10F0' : 'rgba(255,255,255,0.2)'}`,
-              borderRadius: '4px',
-              background: isPlaying ? '#FF10F022' : 'transparent',
-              color: isPlaying ? '#FF10F0' : 'rgba(255,255,255,0.5)',
-              fontSize: '11px',
-              fontFamily: 'var(--font-geist-mono), monospace',
-              cursor: 'pointer',
-              outline: 'none',
-            }}
-          >
-            {isPlaying ? 'STOP' : 'PLAY'}
-          </button>
-
-          <button
-            onClick={() => setRecording(!recording)}
-            style={{
-              padding: '4px 12px',
-              border: `1px solid ${recording ? '#FF073A' : 'rgba(255,255,255,0.2)'}`,
-              borderRadius: '4px',
-              background: recording ? '#FF073A22' : 'transparent',
-              color: recording ? '#FF073A' : 'rgba(255,255,255,0.5)',
-              fontSize: '11px',
-              fontFamily: 'var(--font-geist-mono), monospace',
-              cursor: 'pointer',
-              outline: 'none',
-            }}
-          >
-            REC
-          </button>
-
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '4px',
-              color: 'rgba(255,255,255,0.4)',
-              fontSize: '11px',
-              fontFamily: 'var(--font-geist-mono), monospace',
-            }}
-          >
-            <button
-              onClick={() => handleBpmChange(Math.max(60, bpm - 5))}
-              style={{
-                background: 'transparent',
-                border: '1px solid rgba(255,255,255,0.15)',
-                borderRadius: '3px',
-                color: 'rgba(255,255,255,0.5)',
-                padding: '2px 6px',
-                cursor: 'pointer',
-                fontSize: '11px',
-                outline: 'none',
-              }}
-            >
-              -
-            </button>
-            <span style={{ minWidth: '45px', textAlign: 'center' }}>{bpm} BPM</span>
-            <button
-              onClick={() => handleBpmChange(Math.min(300, bpm + 5))}
-              style={{
-                background: 'transparent',
-                border: '1px solid rgba(255,255,255,0.15)',
-                borderRadius: '3px',
-                color: 'rgba(255,255,255,0.5)',
-                padding: '2px 6px',
-                cursor: 'pointer',
-                fontSize: '11px',
-                outline: 'none',
-              }}
-            >
-              +
-            </button>
+          {isPlaying ? 'STOP' : 'PLAY'}
+        </button>
+        <button
+          onClick={() => setRecording(!recording)}
+          style={{
+            ...ctrlStyle,
+            borderColor: recording ? '#FF073A' : undefined,
+            color: recording ? '#FF073A' : undefined,
+          }}
+        >
+          REC
+        </button>
+        <button onClick={() => handleBpmChange(Math.max(60, bpm - 5))} style={ctrlStyle}>-</button>
+        <span style={{ fontSize: '10px', color: 'rgba(255,255,255,0.4)', fontFamily: 'var(--font-geist-mono), monospace', minWidth: '40px', textAlign: 'center' }}>
+          {bpm}
+        </span>
+        <button onClick={() => handleBpmChange(Math.min(300, bpm + 5))} style={ctrlStyle}>+</button>
+        <button onClick={clearPattern} style={ctrlStyle}>CLR</button>
+        {isPlaying && (
+          <div style={{ display: 'flex', gap: '2px', alignItems: 'center', marginLeft: '4px' }}>
+            {Array.from({ length: 16 }, (_, i) => (
+              <div
+                key={i}
+                style={{
+                  width: '3px',
+                  height: i === currentStep ? '10px' : '4px',
+                  background: i === currentStep ? '#00FFFF' : 'rgba(255,255,255,0.15)',
+                  borderRadius: '1px',
+                  transition: 'height 0.05s',
+                }}
+              />
+            ))}
           </div>
-
-          <button
-            onClick={clearPattern}
-            style={{
-              padding: '4px 12px',
-              border: '1px solid rgba(255,255,255,0.15)',
-              borderRadius: '4px',
-              background: 'transparent',
-              color: 'rgba(255,255,255,0.4)',
-              fontSize: '11px',
-              fontFamily: 'var(--font-geist-mono), monospace',
-              cursor: 'pointer',
-              outline: 'none',
-            }}
-          >
-            CLR
-          </button>
-
-          {isPlaying && (
-            <div
-              style={{
-                display: 'flex',
-                gap: '2px',
-                alignItems: 'center',
-              }}
-            >
-              {Array.from({ length: 16 }, (_, i) => (
-                <div
-                  key={i}
-                  style={{
-                    width: '4px',
-                    height: i === currentStep ? '12px' : '6px',
-                    background: i === currentStep ? '#00FFFF' : 'rgba(255,255,255,0.15)',
-                    borderRadius: '1px',
-                    transition: 'height 0.05s',
-                  }}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Grid */}
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'center',
-            padding: '4px 4px 12px',
-            pointerEvents: 'auto',
-          }}
-        >
-          <GridUI onTrigger={handleTrigger} activeButtons={activeButtons} />
-        </div>
+        )}
       </div>
 
       {/* Start overlay */}
@@ -368,7 +241,7 @@ export default function Home() {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            background: 'rgba(0,0,0,0.8)',
+            background: 'rgba(0,0,0,0.85)',
             cursor: 'pointer',
           }}
         >
